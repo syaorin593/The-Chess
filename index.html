@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>本格チェス（ハンデ・オンライン対応版）</title>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        :root { --cell-size: 60px; }
+        body { font-family: "Helvetica Neue", Arial, sans-serif; background: #2c3e50; margin: 0; display: flex; flex-direction: column; align-items: center; min-height: 100vh; color: #ecf0f1; }
+        
+        #setup-screen, #game-screen { width: 100%; max-width: 800px; display: flex; flex-direction: column; align-items: center; padding: 20px 0; }
+        #game-screen { display: none; position: relative; }
+
+        /* --- 設定画面 --- */
+        .setup-box { background: #ecf0f1; color: #2c3e50; padding: 20px 30px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.5); width: 90%; max-width: 500px; }
+        .setup-box h2 { text-align: center; margin-top: 0; border-bottom: 2px solid #34495e; padding-bottom: 10px; margin-bottom: 20px; }
+        .setup-group { margin-bottom: 15px; background: #fff; padding: 15px; border-radius: 5px; border: 1px solid #bdc3c7; }
+        .setup-group label { display: block; font-weight: bold; margin-bottom: 8px; color: #2c3e50; border-left: 3px solid #e74c3c; padding-left: 8px; }
+        select, input[type="text"], button { width: 100%; padding: 10px; font-size: 16px; border-radius: 5px; border: 1px solid #ccc; box-sizing: border-box; }
+        .btn-primary { background: #e74c3c; color: white; font-weight: bold; border: none; cursor: pointer; margin-top: 15px; font-size: 18px; padding: 15px; transition: 0.2s; }
+        .btn-primary:hover { background: #c0392b; }
+        
+        /* 8x8カスタムハンデ用グリッド */
+        #custom-handicap-box { display: none; margin-top: 10px; }
+        .custom-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; width: 100%; max-width: 360px; margin: 0 auto; background: #555; border: 2px solid #555; padding: 2px; }
+        .custom-piece { background: #f0d9b5; display: flex; flex-direction: column; align-items: center; justify-content: center; font-weight: bold; font-size: 18px; user-select: none; transition: 0.2s; aspect-ratio: 1; position: relative; cursor: pointer; color: #000; }
+        .custom-piece small { font-size: 10px; font-weight: normal; margin-top: 2px; white-space: nowrap; color: #333;}
+        .custom-piece.removed { background: #7f8c8d; color: #bdc3c7; }
+
+        /* --- ゲーム画面 UI --- */
+        .header-controls { display: flex; justify-content: center; align-items: center; width: 100%; max-width: calc(var(--cell-size) * 8); margin-bottom: 15px; gap: 15px; padding: 0; box-sizing: border-box; }
+        .btn-small { padding: 8px 12px; font-size: 14px; cursor: pointer; background: #34495e; color: white; border: none; border-radius: 5px; white-space: nowrap; flex-shrink: 0; transition: 0.2s;}
+        .btn-small:hover { background: #2c3e50; }
+        
+        #status { font-size: 18px; font-weight: bold; background: #ecf0f1; color: #2c3e50; padding: 10px 20px; border-radius: 5px; box-shadow: 0 2px 4px rgba(0,0,0,0.2); margin: 0; flex-grow: 1; text-align: center; }
+        .check-alert { color: #e74c3c; margin-left: 10px; }
+        
+        /* --- 盤面 (8x8) --- */
+        .game-container { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; width: 100%; max-width: calc(var(--cell-size) * 8); margin: 0 auto;}
+        
+        #board-wrapper { position: relative; width: calc(var(--cell-size) * 8); height: calc(var(--cell-size) * 8); background: #333; border: 6px solid #2c3e50; box-shadow: 0 10px 20px rgba(0,0,0,0.5); transition: transform 0.5s ease; border-radius: 2px; margin-bottom: 10px;}
+        #cells-layer { display: grid; grid-template-columns: repeat(8, var(--cell-size)); grid-template-rows: repeat(8, var(--cell-size)); width: 100%; height: 100%; position: absolute; top: 0; left: 0; }
+        
+        .cell { display: flex; align-items: center; justify-content: center; cursor: pointer; user-select: none; box-sizing: border-box; }
+        .cell.light { background: #f0d9b5; }
+        .cell.dark { background: #b58863; }
+        
+        #pieces-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+        .piece { position: absolute; top: 0; left: 0; width: var(--cell-size); height: var(--cell-size); display: flex; align-items: center; justify-content: center; font-size: 42px; transition: transform 0.2s ease-in-out; text-shadow: 1px 1px 2px rgba(0,0,0,0.3); }
+        
+        .p0 { color: #ffffff; text-shadow: 0px 1px 3px rgba(0,0,0,0.8); } /* White */
+        .p1 { color: #000000; text-shadow: 0px 1px 2px rgba(255,255,255,0.5); } /* Black */
+        
+        .selected { outline: 3px solid #e74c3c; outline-offset: -3px; z-index: 10; background-blend-mode: multiply; }
+        .movable::after { content: ""; width: 20px; height: 20px; background: rgba(46, 204, 113, 0.6); border-radius: 50%; position: absolute; }
+        
+        #result-overlay { display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.8); color: white; flex-direction: column; align-items: center; justify-content: center; z-index: 100; text-align: center; }
+        #result-overlay h2 { font-size: 36px; color: #f1c40f; margin-bottom: 10px; }
+        #result-overlay button { width: auto; padding: 10px 30px; font-size: 20px; background: #e74c3c; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; margin-top: 20px; }
+        
+        .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.8); color: white; padding: 10px 20px; border-radius: 5px; display: none; z-index: 1000; }
+
+        /* 設定に戻るボタン（控えめなデザイン） */
+        .btn-settings-small { background: transparent; color: #bdc3c7; border: 1px solid #bdc3c7; padding: 5px 10px; font-size: 12px; border-radius: 3px; cursor: pointer; transition: 0.2s; }
+        .btn-settings-small:hover { background: #bdc3c7; color: #2c3e50; }
+    </style>
+</head>
+<body>
+
+    <div id="setup-screen">
+        <div class="setup-box">
+            <h2>チェス - 対局設定</h2>
+            
+            <div class="setup-group">
+                <label>対戦モード</label>
+                <select id="play-mode" onchange="toggleOnlineUI()">
+                    <option value="offline">オフライン（1台の端末で遊ぶ）</option>
+                    <option value="online">オンライン（離れた人と遊ぶ）</option>
+                </select>
+            </div>
+
+            <div id="online-box" style="display:none; background:#e3f2fd; padding:15px; border-radius:5px; margin-bottom:15px; border: 1px solid #90caf9;">
+                <p style="margin:0 0 10px 0; font-size:14px; color:#1565c0; font-weight:bold;">あなたのID: <span id="my-peer-id" style="font-size:18px; color:#d32f2f;">取得中...</span></p>
+                <button class="btn-small" onclick="copyMyId()" style="margin-bottom:10px; width:100%; background:#1976d2; font-size:16px; padding:10px;">IDをコピーして教える</button>
+                <hr style="border:0; border-top:1px dashed #90caf9; margin:15px 0;">
+                <label style="font-size:14px; margin-bottom:5px; display:block; color:#1565c0;">友達の部屋に参加する:</label>
+                <div style="display:flex; gap:5px;">
+                    <input type="text" id="target-peer-id" placeholder="友達のIDをペースト" style="flex-grow:1;">
+                    <button class="btn-small" onclick="connectToPeer()" style="background:#4CAF50; width:100px;">接続する</button>
+                </div>
+                <p id="conn-status" style="margin-top:10px; font-weight:bold; color:#f57c00; font-size:14px; text-align:center;">未接続（オフライン）</p>
+            </div>
+            
+            <div class="setup-group">
+                <label>基本設定</label>
+                <select id="my-turn" style="margin-bottom: 10px;">
+                    <option value="0">あなた：白（先手）</option>
+                    <option value="1">あなた：黒（後手）</option>
+                </select>
+                <select id="undo-allow">
+                    <option value="-1">待った：無制限 (∞)</option>
+                    <option value="0">待った：禁止</option>
+                    <option value="1">待った：1回まで</option>
+                    <option value="3">待った：3回まで</option>
+                </select>
+            </div>
+
+            <div class="setup-group">
+                <label>ハンデ方式（オッズ）</label>
+                <select id="handicap-mode" onchange="toggleHandicapUI()">
+                    <option value="none">平手（ハンデなし）</option>
+                    <option value="standard">定跡ハンデ（白番の駒落ち）</option>
+                    <option value="party">カスタム（8x8全マス自由編集）</option>
+                </select>
+            </div>
+
+            <div id="standard-handicap-box" style="display:none; background:#ecf0f1; padding:10px; border-radius:5px; margin-bottom:15px; border:1px solid #bdc3c7;">
+                <label style="font-size:14px; font-weight:normal; border:none; margin-bottom:2px;">白番（White）の駒落とし</label>
+                <select id="handicap-white">
+                    <option value="none">落とさない</option>
+                    <option value="pawn">ポーン落ち（f2）</option>
+                    <option value="knight">ナイト落ち（b1）</option>
+                    <option value="rook">ルーク落ち（a1）</option>
+                    <option value="queen">クイーン落ち（d1）</option>
+                </select>
+            </div>
+
+            <div id="party-handicap-box" style="display:none; text-align:center;">
+                <small style="color:#e74c3c; font-weight:bold; display:block; margin-bottom:5px;">盤面をタップで【残す】⇔【消す】を変更</small>
+                <div class="custom-grid" id="custom-grid"></div>
+            </div>
+
+            <button id="btn-start-game" class="btn-primary" onclick="startGame()">対局開始</button>
+        </div>
+    </div>
+
+    <div id="game-screen">
+        <div class="header-controls">
+            <div id="status">手番: 白 <span id="check-msg" class="check-alert"></span></div>
+            <button id="undo-btn" class="btn-small" onclick="requestUndo()" style="background:#3498db;">待った</button>
+        </div>
+
+        <div class="game-container">
+            <div id="board-wrapper">
+                <div id="cells-layer"></div>
+                <div id="pieces-layer"></div>
+                <div id="result-overlay">
+                    <h2 id="result-title">Checkmate!</h2>
+                    <p id="result-desc"></p>
+                    <button onclick="showSetup(true)">設定に戻る</button>
+                </div>
+            </div>
+            
+            <button class="btn-settings-small" onclick="confirmReset()">ゲーム中断 / 設定に戻る</button>
+        </div>
+    </div>
+    
+    <div id="toast" class="toast">メッセージ</div>
+
+    <script>
+        // === ネットワーク通信 (PeerJS) ===
+        let peer = null; let conn = null; let isOnline = false; let localRole = -1; let isHost = true;
+
+        function initPeer() {
+            peer = new Peer();
+            peer.on('open', (id) => { document.getElementById('my-peer-id').innerText = id; });
+            peer.on('connection', (connection) => {
+                conn = connection; isHost = true; setupConnectionHandler();
+                updateConnStatus("接続成功！あなたがホストです。「対局開始」を押してください", "#4CAF50");
+            });
+            peer.on('error', (err) => { updateConnStatus("通信エラー: " + err.type, "red"); });
+        }
+
+        function connectToPeer() {
+            const targetId = document.getElementById('target-peer-id').value;
+            if(!targetId) return;
+            updateConnStatus("接続中...", "#f57c00");
+            conn = peer.connect(targetId);
+            isHost = false; 
+            setupConnectionHandler();
+        }
+
+        function setupConnectionHandler() {
+            conn.on('open', () => {
+                isOnline = true;
+                if (!isHost) {
+                    updateConnStatus("接続成功！ホストの開始を待っています...", "#4CAF50");
+                    document.getElementById('btn-start-game').innerText = "ホストの開始を待機中...";
+                    document.getElementById('btn-start-game').disabled = true;
+                }
+            });
+            conn.on('data', (data) => { handleRemoteData(data); });
+            conn.on('close', triggerDisconnect); conn.on('error', triggerDisconnect);
+            if(peer) peer.on('disconnected', triggerDisconnect);
+        }
+
+        function triggerDisconnect() {
+            if (!isOnline || isGameOver) return;
+            updateConnStatus("切断されました", "red");
+            document.getElementById('result-title').innerText = "通信切断";
+            document.getElementById('result-desc').innerText = "相手との接続が切れました。";
+            document.getElementById('result-overlay').style.display = 'flex';
+        }
+
+        function copyMyId() {
+            const id = document.getElementById('my-peer-id').innerText;
+            navigator.clipboard.writeText(id).then(() => { showToast("IDをクリップボードにコピーしました"); });
+        }
+
+        function toggleOnlineUI() {
+            const mode = document.getElementById('play-mode').value;
+            if (mode === 'online') {
+                document.getElementById('online-box').style.display = 'block';
+                if (!peer) initPeer();
+            } else {
+                document.getElementById('online-box').style.display = 'none';
+                isOnline = false; if(conn) { conn.close(); conn = null; }
+                document.getElementById('btn-start-game').innerText = "対局開始";
+                document.getElementById('btn-start-game').disabled = false;
+            }
+        }
+
+        function handleRemoteData(data) {
+            if (data.type === 'START') {
+                turn = data.turn; state = data.state; history = data.history; maxUndo = data.maxUndo;
+                localRole = 1 - data.hostRole;
+                
+                document.getElementById('setup-screen').style.display = 'none';
+                document.getElementById('game-screen').style.display = 'flex';
+                resultOverlay.style.display = 'none';
+                
+                selectedCell = null; movableCells = []; isGameOver = false; usedUndoCount = 0;
+                
+                updateBoardOrientation();
+                createGrid(); renderPieces(); updateStatusText(); updateUndoButton();
+            } else if (data.type === 'MOVE') {
+                turn = data.turn; state = data.state; history = data.history;
+                selectedCell = null; movableCells = [];
+                updateStatusText(); renderPieces(); updateUndoButton(); checkGameState();
+            } else if (data.type === 'UNDO') {
+                executeUndo();
+            }
+        }
+
+        function updateBoardOrientation() {
+            const wrapper = document.getElementById('board-wrapper');
+            wrapper.style.transform = (localRole === 1) ? 'rotate(180deg)' : 'none';
+        }
+
+        // === チェス用 ゲーム基本設定 ===
+        const cellsLayer = document.getElementById('cells-layer');
+        const piecesLayer = document.getElementById('pieces-layer');
+        const resultOverlay = document.getElementById('result-overlay');
+        
+        let turn = 0; let state = []; let history = []; 
+        let selectedCell = null; let movableCells = [];
+        let isGameOver = false; let pieceIdCounter = 0; let maxUndo = -1; let usedUndoCount = 0;
+
+        const PIECE_SYMBOLS = {
+            'K': '♔', 'Q': '♕', 'R': '♖', 'B': '♗', 'N': '♘', 'P': '♙',
+            'k': '♚', 'q': '♛', 'r': '♜', 'b': '♝', 'n': '♞', 'p': '♟'
+        };
+
+        const initialBoardDef = [
+            ['r','n','b','q','k','b','n','r'],
+            ['p','p','p','p','p','p','p','p'],
+            [' ',' ',' ',' ',' ',' ',' ',' '],
+            [' ',' ',' ',' ',' ',' ',' ',' '],
+            [' ',' ',' ',' ',' ',' ',' ',' '],
+            [' ',' ',' ',' ',' ',' ',' ',' '],
+            ['P','P','P','P','P','P','P','P'],
+            ['R','N','B','Q','K','B','N','R']
+        ];
+
+        // ハンデUIの切り替えと生成
+        function toggleHandicapUI() {
+            const mode = document.getElementById('handicap-mode').value;
+            document.getElementById('standard-handicap-box').style.display = mode === 'standard' ? 'block' : 'none';
+            document.getElementById('party-handicap-box').style.display = mode === 'party' ? 'block' : 'none';
+        }
+
+        function initCustomGrid() {
+            const grid = document.getElementById('custom-grid'); grid.innerHTML = '';
+            for(let r=0; r<8; r++) {
+                for(let c=0; c<8; c++) {
+                    const p = initialBoardDef[r][c];
+                    if(p !== ' ') {
+                        const isKing = (p.toLowerCase() === 'k');
+                        grid.innerHTML += `<div class="custom-piece ${((r+c)%2===0)?'light':'dark'}" data-r="${r}" data-c="${c}" data-state="keep" onclick="${isKing ? '' : 'cycleCustomState(this)'}" style="cursor:${isKing?'not-allowed':'pointer'};">${PIECE_SYMBOLS[p]}<br><small class="state-label">残す</small></div>`;
+                    } else { 
+                        grid.innerHTML += `<div style="background: rgba(0,0,0,0.1);"></div>`; 
+                    }
+                }
+            }
+        }
+
+        function cycleCustomState(el) {
+            let s = el.dataset.state; const label = el.querySelector('.state-label');
+            if(s === 'keep') { 
+                el.dataset.state = 'remove'; label.innerText = '消す'; 
+                el.classList.add('removed');
+            } else { 
+                el.dataset.state = 'keep'; label.innerText = '残す'; 
+                el.classList.remove('removed');
+            }
+        }
+        initCustomGrid();
+
+        // リセット時の確認ダイアログ
+        function confirmReset() {
+            if (!isGameOver && history.length > 0) {
+                if (!confirm("対局を中断して設定画面に戻りますか？\n（現在の進行状況はリセットされます）")) return;
+            }
+            showSetup(true);
+        }
+
+        function showSetup(force = false) {
+            document.getElementById('setup-screen').style.display = 'flex';
+            document.getElementById('game-screen').style.display = 'none';
+            resultOverlay.style.display = 'none';
+        }
+
+        function startGame() {
+            document.getElementById('setup-screen').style.display = 'none'; document.getElementById('game-screen').style.display = 'flex'; resultOverlay.style.display = 'none';
+            cellsLayer.innerHTML = ''; piecesLayer.innerHTML = ''; 
+
+            if (document.getElementById('play-mode').value === 'online') { localRole = parseInt(document.getElementById('my-turn').value); }
+            else { localRole = -1; }
+
+            turn = 0; maxUndo = parseInt(document.getElementById('undo-allow').value);
+            usedUndoCount = 0; isGameOver = false; history = []; selectedCell = null; movableCells = [];
+            state = Array(8).fill(null).map(() => Array(8).fill(null));
+            
+            for(let r = 0; r < 8; r++) {
+                for(let c = 0; c < 8; c++) {
+                    const char = initialBoardDef[r][c];
+                    if (char !== ' ') { 
+                        const owner = (char === char.toUpperCase()) ? 0 : 1;
+                        state[r][c] = { id: `p_${pieceIdCounter++}`, type: char, owner: owner }; 
+                    } 
+                } 
+            }
+
+            applyHandicap(); // ハンデの適用
+            updateBoardOrientation();
+            createGrid(); renderPieces(); saveHistory(); updateStatusText(); updateUndoButton();
+
+            if (isOnline && isHost && conn) { conn.send({ type: 'START', turn: turn, state: state, history: history, maxUndo: maxUndo, hostRole: localRole }); }
+        }
+
+        // 定跡ハンデとカスタムハンデの適用処理
+        function applyHandicap() {
+            const mode = document.getElementById('handicap-mode').value;
+            
+            if (mode === 'standard') {
+                const wHandicap = document.getElementById('handicap-white').value;
+                if (wHandicap === 'pawn') { state[6][5] = null; } // f2
+                else if (wHandicap === 'knight') { state[7][1] = null; } // b1
+                else if (wHandicap === 'rook') { state[7][0] = null; } // a1
+                else if (wHandicap === 'queen') { state[7][3] = null; } // d1
+            } 
+            else if (mode === 'party') {
+                document.querySelectorAll('.custom-piece').forEach(el => {
+                    const r = parseInt(el.dataset.r); const c = parseInt(el.dataset.c);
+                    if (el.dataset.state === 'remove') {
+                        state[r][c] = null;
+                    }
+                });
+            }
+        }
+
+        function updateUndoButton() {
+            const btn = document.getElementById('undo-btn');
+            if (maxUndo === 0) { btn.style.display = 'none'; } 
+            else {
+                btn.style.display = 'inline-block';
+                const canUndo = history.length > 1 && !isGameOver && (localRole === -1 || localRole !== turn); 
+                if (maxUndo === -1) { btn.innerText = `待った`; btn.disabled = !canUndo; }
+                else { const left = maxUndo - usedUndoCount; btn.innerText = `待った(${left})`; btn.disabled = !canUndo || left <= 0; }
+            }
+        }
+        function saveHistory() { history.push({ state: JSON.parse(JSON.stringify(state)), turn: turn }); updateUndoButton(); }
+        
+        function requestUndo() { executeUndo(); if (isOnline && conn) conn.send({ type: 'UNDO' }); }
+        function executeUndo() {
+            if (history.length <= 1 || isGameOver) return; if (maxUndo !== -1 && usedUndoCount >= maxUndo) return;
+            usedUndoCount++; history.pop(); const prev = history[history.length - 1]; 
+            state = JSON.parse(JSON.stringify(prev.state)); turn = prev.turn;
+            resetSelection(); updateStatusText(); document.getElementById('check-msg').innerText = ""; renderPieces(); updateUndoButton();
+        }
+
+        // --- チェスの駒の動きロジック ---
+        function getRawMovableCells(board, r, c) {
+            const piece = board[r][c]; if (!piece) return [];
+            const moves = []; const dir = piece.owner === 0 ? -1 : 1; const type = piece.type.toLowerCase();
+
+            if (type === 'p') {
+                if (r + dir >= 0 && r + dir < 8 && !board[r + dir][c]) {
+                    moves.push({r: r + dir, c: c});
+                    const isStart = (piece.owner === 0 && r === 6) || (piece.owner === 1 && r === 1);
+                    if (isStart && !board[r + dir * 2][c]) { moves.push({r: r + dir * 2, c: c}); }
+                }
+                if (r + dir >= 0 && r + dir < 8) {
+                    if (c - 1 >= 0 && board[r + dir][c - 1] && board[r + dir][c - 1].owner !== piece.owner) moves.push({r: r + dir, c: c - 1});
+                    if (c + 1 < 8 && board[r + dir][c + 1] && board[r + dir][c + 1].owner !== piece.owner) moves.push({r: r + dir, c: c + 1});
+                }
+            }
+            if (type === 'n') {
+                const knightMoves = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+                knightMoves.forEach(([dr, dc]) => { let nr = r + dr, nc = c + dc; if(nr>=0 && nr<8 && nc>=0 && nc<8 && (!board[nr][nc] || board[nr][nc].owner !== piece.owner)) moves.push({r: nr, c: nc}); });
+            }
+            if (type === 'k') {
+                const kingMoves = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+                kingMoves.forEach(([dr, dc]) => { let nr = r + dr, nc = c + dc; if(nr>=0 && nr<8 && nc>=0 && nc<8 && (!board[nr][nc] || board[nr][nc].owner !== piece.owner)) moves.push({r: nr, c: nc}); });
+            }
+
+            const slideDirs = [];
+            if (type === 'r' || type === 'q') slideDirs.push([-1,0], [1,0], [0,-1], [0,1]);
+            if (type === 'b' || type === 'q') slideDirs.push([-1,-1], [-1,1], [1,-1], [1,1]);
+            slideDirs.forEach(([dr, dc]) => {
+                let nr = r + dr, nc = c + dc;
+                while (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
+                    const target = board[nr][nc];
+                    if (!target) { moves.push({r: nr, c: nc}); } else { if (target.owner !== piece.owner) moves.push({r: nr, c: nc}); break; }
+                    nr += dr; nc += dc;
+                }
+            });
+            return moves;
+        }
+
+        function copyBoard(board) { return board.map(row => row.map(cell => cell ? { ...cell } : null)); }
+        
+        function isCheck(board, player) {
+            let kingPos = null; 
+            for(let r=0; r<8; r++) { for(let c=0; c<8; c++) { const p = board[r][c]; if (p && p.owner === player && p.type.toLowerCase() === 'k') { kingPos = {r, c}; break; } } if(kingPos) break; }
+            if (!kingPos) return false;
+            for(let r=0; r<8; r++) { for(let c=0; c<8; c++) { const p = board[r][c]; if (p && p.owner !== player) { const moves = getRawMovableCells(board, r, c); if (moves.some(m => m.r === kingPos.r && m.c === kingPos.c)) return true; } } } return false;
+        }
+
+        function getLegalMoves(board, r, c) { return getRawMovableCells(board, r, c).filter(m => { const tempBoard = copyBoard(board); tempBoard[m.r][m.c] = tempBoard[r][c]; tempBoard[r][c] = null; return !isCheck(tempBoard, board[r][c].owner); }); }
+        
+        function checkTsumi(player) {
+            for(let r=0; r<8; r++) { for(let c=0; c<8; c++) { if (state[r][c] && state[r][c].owner === player) { if (getLegalMoves(state, r, c).length > 0) return false; } } }
+            return true;
+        }
+
+        // --- インタラクション ---
+        function clickCell(r, c) {
+            if(isGameOver || (localRole !== -1 && turn !== localRole)) return; 
+            if (selectedCell) { 
+                if (movableCells.some(m => m.r === r && m.c === c)) movePiece(r, c); else resetSelection(); 
+                return; 
+            }
+            const piece = state[r][c];
+            if (piece && piece.owner === turn) { selectedCell = {r, c}; movableCells = getLegalMoves(state, r, c); updateGridHighlight(); }
+        }
+        
+        function movePiece(r, c) {
+            const piece = state[selectedCell.r][selectedCell.c];
+            
+            if (piece.type.toLowerCase() === 'p') {
+                if ((piece.owner === 0 && r === 0) || (piece.owner === 1 && r === 7)) {
+                    piece.type = piece.owner === 0 ? 'Q' : 'q';
+                    showToast("プロモーション (Queen)");
+                }
+            }
+            state[r][c] = piece; state[selectedCell.r][selectedCell.c] = null; endTurn();
+        }
+        
+        function endTurn() {
+            resetSelection(); turn = 1 - turn; saveHistory(); updateStatusText(); renderPieces();
+            if (isOnline && conn) { conn.send({ type: 'MOVE', turn: turn, state: state, history: history }); }
+            checkGameState();
+        }
+
+        function checkGameState() {
+            setTimeout(() => {
+                const msgEl = document.getElementById('check-msg');
+                if (isCheck(state, turn)) { 
+                    if (checkTsumi(turn)) triggerGameOver("Checkmate!"); else msgEl.innerText = "Check!"; 
+                } 
+                else if (checkTsumi(turn)) { triggerGameOver("Stalemate (Draw)"); } 
+                else { msgEl.innerText = ""; }
+            }, 300);
+        }
+
+        function triggerGameOver(reason) {
+            if(isGameOver) return; 
+            isGameOver = true; updateUndoButton(); document.getElementById('check-msg').innerText = "";
+            document.getElementById('result-title').innerText = reason; 
+            let desc = reason.includes("Draw") ? "引き分けです" : `${turn === 1 ? "White (白)" : "Black (黒)"} の勝利です！`;
+            document.getElementById('result-desc').innerText = desc;
+            document.getElementById('result-overlay').style.display = 'flex';
+        }
+        
+        function resetSelection() { selectedCell = null; movableCells = []; updateGridHighlight(); }
+        
+        function updateStatusText() { 
+            let roleText = "";
+            if (localRole !== -1) { roleText = (turn === localRole) ? "（あなたの番です）" : "（相手を待っています）"; }
+            document.getElementById('status').childNodes[0].nodeValue = `手番: ${turn === 0 ? "White (白)" : "Black (黒)"} ${roleText} `; 
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.innerText = msg; toast.style.display = 'block'; setTimeout(() => toast.style.display = 'none', 3000);
+        }
+
+        // --- 描画 ---
+        function createGrid() {
+            cellsLayer.innerHTML = '';
+            for (let r = 0; r < 8; r++) { 
+                for (let c = 0; c < 8; c++) { 
+                    const cell = document.createElement('div'); 
+                    cell.className = 'cell ' + ((r + c) % 2 === 0 ? 'light' : 'dark'); 
+                    cell.id = `cell-${r}-${c}`; cell.onclick = () => clickCell(r, c); cellsLayer.appendChild(cell); 
+                } 
+            }
+        }
+        
+        function updateGridHighlight() {
+            document.querySelectorAll('.cell').forEach(c => { c.classList.remove('selected', 'movable'); });
+            if (selectedCell) document.getElementById(`cell-${selectedCell.r}-${selectedCell.c}`).classList.add('selected');
+            movableCells.forEach(m => document.getElementById(`cell-${m.r}-${m.c}`).classList.add('movable'));
+        }
+        
+        function renderPieces() {
+            const activeIds = new Set(); const cellSize = 60;
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const piece = state[r][c];
+                    if (piece) {
+                        activeIds.add(piece.id); let pieceEl = document.getElementById(piece.id);
+                        if (!pieceEl) { pieceEl = document.createElement('div'); pieceEl.id = piece.id; piecesLayer.appendChild(pieceEl); }
+                        
+                        pieceEl.className = `piece p${piece.owner}`; pieceEl.innerText = PIECE_SYMBOLS[piece.type];
+                        const rotateFix = localRole === 1 ? 'rotate(180deg)' : 'rotate(0deg)';
+                        pieceEl.style.transform = `translate(${c * cellSize}px, ${r * cellSize}px) ${rotateFix}`;
+                    }
+                }
+            }
+            Array.from(piecesLayer.children).forEach(el => { if (!activeIds.has(el.id)) el.remove(); });
+        }
+    </script>
+</body>
+</html>
